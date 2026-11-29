@@ -1,3 +1,4 @@
+
 import logging
 import time
 
@@ -21,7 +22,9 @@ def normalize_evidence(evidence: list) -> list[dict]:
             normalized.append(
                 {
                     "source": str(source),
-                    "chunk_id": str(item.get("chunk_id", f"evidence-{index + 1}")),
+                    "chunk_id": str(
+                        item.get("chunk_id", f"evidence-{index + 1}")
+                    ),
                     "content": str(content),
                     "score": _normalize_score(item.get("score", 0.0)),
                 }
@@ -51,8 +54,8 @@ def analyze_incident(request: IncidentRequest) -> IncidentResponse:
     start_time = time.perf_counter()
 
     logger.info(
-        "Incident analysis started | incident=%s",
-        request.incident,
+        "Incident analysis started | incident_length=%d",
+        len(request.incident),
     )
 
     analysis = agent.analyze(request.incident)
@@ -60,9 +63,12 @@ def analyze_incident(request: IncidentRequest) -> IncidentResponse:
     duration_ms = (time.perf_counter() - start_time) * 1000
 
     logger.info(
-        "Incident analysis completed | duration_ms=%.2f | confidence=%s",
+        "Incident analysis completed | duration_ms=%.2f "
+        "| confidence=%s | evidence_count=%d | tool_count=%d",
         duration_ms,
         analysis.get("confidence"),
+        len(analysis.get("evidence", [])),
+        len(analysis.get("tool_diagnostics", [])),
     )
 
     return IncidentResponse(
@@ -73,4 +79,5 @@ def analyze_incident(request: IncidentRequest) -> IncidentResponse:
         possible_causes=analysis["possible_causes"],
         recommended_actions=analysis["recommended_actions"],
         verification_steps=analysis["verification_steps"],
+        tool_diagnostics=analysis.get("tool_diagnostics", []),
     )

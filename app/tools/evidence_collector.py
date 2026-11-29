@@ -1,8 +1,14 @@
+
+import logging
+import time
+from typing import Any
 from app.tools.code_search import CodeSearchTool
 from app.tools.documentation_search import DocumentationSearchTool
 from app.tools.incident_history import IncidentHistoryTool
 from app.tools.log_search import LogSearchTool
 from app.tools.search_utils import is_relevant_evidence
+
+logger = logging.getLogger(__name__)
 
 
 class EvidenceCollector:
@@ -13,9 +19,10 @@ class EvidenceCollector:
             IncidentHistoryTool(),
             CodeSearchTool(),
         ]
+        self.last_tool_runs = []
 
     @staticmethod
-    def _valid_result(result) -> bool:
+    def _valid_result(result: Any) -> bool:
         if not isinstance(result, dict):
             return False
 
@@ -34,42 +41,127 @@ class EvidenceCollector:
         source = result.get("source")
         return isinstance(source, str) and bool(source.strip())
 
-    def collect(self, query: str, top_k: int = 5) -> list[dict]:
-        if not isinstance(query, str) or not query.strip() or top_k <= 0:
-            return []
+    def collect_with_diagnostics(
+        self,
+        query: str,
+        top_k: int = 5,
+    ) -> dict[str, list[dict]]:
+        """Collect evidence and report the execution status of each tool."""
 
         evidence = []
+        tool_runs = []
+
+        if not isinstance(query, str) or not query.strip() or top_k <= 0:
+            return {
+                "evidence": evidence,
+                "tool_runs": tool_runs,
+            }
+
         candidate_limit = top_k * 5
 
         for tool in self.tools:
-            try:
-                results = tool.search(query, top_k=candidate_limit)
-            except Exception:
-                # A failed source should not prevent other tools from running.
-                continue
-
-            if not isinstance(results, list):
-                continue
-
-            relevant_results = []
-
-            for result in results:
-                if not self._valid_result(result):
-                    continue
-
-                try:
-                    if is_relevant_evidence(query, result):
-                        relevant_results.append(result)
-                except (TypeError, ValueError, AttributeError):
-                    continue
-
-            relevant_results.sort(
-                key=lambda item: item["score"],
-                reverse=True,
+            tool_name = getattr(
+                tool,
+                "name",
+                tool.__class__.__name__,
             )
 
-            evidence.extend(relevant_results[:top_k])
+            start_time = time.perf_counter()
 
-        evidence.sort(key=lambda item: item["score"], reverse=True)
+            run = {
+                "tool": tool_name,
+                "status": "success",
+                "duration_ms": 0.0,
+                "result_count": 0,
+                "accepted_count": 0,
+                "error_type": None,
+            }
 
-        return evidence[: top_k * len(self.tools)]
+            try:
+                results = tool.search(
+                    query,
+                    top_k=candidate_limit,
+                )
+
+                if not isinstance(results, list):
+                    raise TypeError(
+                        "Investigation tool must return a list."
+                    )
+
+                run["result_count"] = len(results)
+
+                relevant_results = []
+
+                for result in results:
+                    if not self._valid_result(result):
+                        continue
+
+                    try:
+                        relevant = is_relevant_evidence(
+                            query,
+                            result,
+                        )
+                    except (TypeError, ValueError, AttributeError):
+                        continue
+
+                    if relevant:
+                        relevant_results.append(result)
+
+                relevant_results.sort(
+                    key=lambda item: item["score"],
+                    reverse=True,
+                )
+
+                accepted_results = relevant_results[:top_k]
+
+                run["accepted_count"] = len(accepted_results)
+                evidence.extend(accepted_results)
+
+            except Exception as exc:
+                run["status"] = "failed"
+                run["error_type"] = type(exc).__name__
+
+                logger.warning(
+                    "Investigation tool failed | tool=%s | error_type=%s",
+                    tool_name,
+                    type(exc).__name__,
+                )
+
+            finally:
+                run["duration_ms"] = round(
+                    (time.perf_counter() - start_time) * 1000,
+                    2,
+                )
+
+                tool_runs.append(run)
+
+                logger.info(
+                    "Investigation tool completed | tool=%s | status=%s "
+                    "| duration_ms=%.2f | results=%d | accepted=%d",
+                    run["tool"],
+                    run["status"],
+                    run["duration_ms"],
+                    run["result_count"],
+                    run["accepted_count"],
+                )
+
+        evidence.sort(
+            key=lambda item: item["score"],
+            reverse=True,
+        )
+
+        return {
+            "evidence": evidence,
+            "tool_runs": tool_runs,
+        }
+
+    def collect(self, query: str, top_k: int = 5) -> list[dict]:
+        """Backward-compatible evidence collection interface."""
+        result = self.collect_with_diagnostics(
+            query=query,
+            top_k=top_k,
+        )
+
+        self.last_tool_runs = result["tool_runs"]
+
+        return result["evidence"]

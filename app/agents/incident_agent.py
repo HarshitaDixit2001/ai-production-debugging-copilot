@@ -1,3 +1,4 @@
+
 from app.knowledge.indexer import KnowledgeBase
 from app.retrieval.context_builder import ContextBuilder
 from app.services.llm_service import LLMService
@@ -18,7 +19,10 @@ class IncidentAgent:
 
         self.knowledge_base.build()
 
-    def _insufficient_evidence(self) -> dict:
+    def _insufficient_evidence(
+        self,
+        tool_diagnostics: list[dict] | None = None,
+    ) -> dict:
         return {
             "diagnosis": (
                 "Insufficient evidence to determine the root cause."
@@ -33,9 +37,11 @@ class IncidentAgent:
             "verification_steps": [
                 "Reproduce the incident and collect diagnostic evidence."
             ],
+            "tool_diagnostics": tool_diagnostics or [],
         }
 
     def analyze(self, incident: str) -> dict:
+        # Retrieve relevant knowledge-base evidence.
         rag_results = self.knowledge_base.search(
             incident,
             top_k=5,
@@ -64,9 +70,16 @@ class IncidentAgent:
             )
         ]
 
+        # Collect additional evidence from diagnostic tools.
         tool_results = self.evidence_collector.collect(
             incident,
             top_k=5,
+        )
+
+        tool_diagnostics = getattr(
+            self.evidence_collector,
+            "last_tool_runs",
+            [],
         )
 
         for result in tool_results:
@@ -74,7 +87,6 @@ class IncidentAgent:
                 continue
 
             content = result.get("content", "")
-
             score = result.get("score", 0.0)
 
             if (
@@ -122,7 +134,9 @@ class IncidentAgent:
             ]
 
             if not matching_endpoint_evidence:
-                return self._insufficient_evidence()
+                return self._insufficient_evidence(
+                    tool_diagnostics=tool_diagnostics,
+                )
 
             evidence = [
                 item
@@ -131,10 +145,13 @@ class IncidentAgent:
                 in (None, query_endpoint)
             ]
 
+        # Abstain when no relevant evidence is available.
         if not evidence:
-            return self._insufficient_evidence()
+            return self._insufficient_evidence(
+                tool_diagnostics=tool_diagnostics,
+            )
 
-        # Build model context from the validated source records.
+        # Build model context only from validated evidence.
         context = self.context_builder.build(evidence)
 
         analysis = self.llm_service.analyze(
@@ -152,11 +169,16 @@ class IncidentAgent:
         }
 
         if not isinstance(analysis, dict):
-            return self._insufficient_evidence()
+            return self._insufficient_evidence(
+                tool_diagnostics=tool_diagnostics,
+            )
 
         if not required_fields.issubset(analysis):
-            return self._insufficient_evidence()
+            return self._insufficient_evidence(
+                tool_diagnostics=tool_diagnostics,
+            )
 
+        # Validate the structure and types of the model response.
         valid_analysis = (
             isinstance(analysis.get("diagnosis"), str)
             and bool(analysis["diagnosis"].strip())
@@ -186,16 +208,19 @@ class IncidentAgent:
         )
 
         if not valid_analysis:
-            return self._insufficient_evidence()
+            return self._insufficient_evidence(
+                tool_diagnostics=tool_diagnostics,
+            )
 
         # A model's abstention must remain an abstention.
         if analysis["diagnosis"].strip() == (
             "Insufficient evidence to determine the root cause."
         ):
-            return self._insufficient_evidence()
+            return self._insufficient_evidence(
+                tool_diagnostics=tool_diagnostics,
+            )
 
-        # Require every model-provided citation to match a retrieved
-        # source, chunk ID, or excerpt from retrieved evidence.
+        # Validate every model-provided citation against retrieved evidence.
         def normalize(value: str) -> str:
             return " ".join(value.casefold().split())
 
@@ -211,7 +236,10 @@ class IncidentAgent:
             if value
         }
 
-        citations = [normalize(item) for item in analysis["evidence"]]
+        citations = [
+            normalize(item)
+            for item in analysis["evidence"]
+        ]
 
         if not citations or any(
             not citation
@@ -224,12 +252,12 @@ class IncidentAgent:
             )
             for citation in citations
         ):
-            return self._insufficient_evidence()
+            return self._insufficient_evidence(
+                tool_diagnostics=tool_diagnostics,
+            )
 
-        # Return the validated retrieved records, not model-invented
-        # evidence records.
+        # Return validated retrieved evidence, not model-invented records.
         analysis["evidence"] = evidence
-
-        return analysis
+        analysis["tool_diagnostics"] = tool_diagnostics
 
         return analysis

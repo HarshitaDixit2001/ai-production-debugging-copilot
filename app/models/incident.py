@@ -1,3 +1,6 @@
+
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -10,6 +13,15 @@ class IncidentRequest(BaseModel):
     )
 
 
+class ToolRunDiagnostic(BaseModel):
+    tool: str
+    status: Literal["success", "failed"]
+    duration_ms: float = Field(ge=0.0)
+    result_count: int = Field(ge=0)
+    accepted_count: int = Field(ge=0)
+    error_type: str | None = None
+
+
 class IncidentResponse(BaseModel):
     incident: str
     diagnosis: str
@@ -18,3 +30,6 @@ class IncidentResponse(BaseModel):
     possible_causes: list[str] = Field(default_factory=list)
     recommended_actions: list[str] = Field(default_factory=list)
     verification_steps: list[str] = Field(default_factory=list)
+    tool_diagnostics: list[ToolRunDiagnostic] = Field(
+        default_factory=list
+    )

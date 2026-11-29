@@ -71,3 +71,15 @@ def test_diagnosis_does_not_match_empty_output():
     "Database insertion failed because transaction_id was NULL.",
     "",
 )
+
+def test_diagnosis_matches_connection_pool_capacity_wording():
+    expected = (
+        "Database connection pool exhaustion is causing "
+        "payment requests to time out."
+    )
+    actual = (
+        "Payment API request timing out due to insufficient "
+        "database connection pool capacity and long-running queries."
+    )
+
+    assert diagnosis_matches(expected, actual) is True

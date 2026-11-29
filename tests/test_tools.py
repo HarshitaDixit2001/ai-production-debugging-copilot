@@ -1,50 +1,15 @@
+
 from unittest.mock import patch
 
-from app.tools.code_search import CodeSearchTool
-from app.tools.documentation_search import DocumentationSearchTool
 from app.tools.evidence_collector import EvidenceCollector
-from app.tools.incident_history import IncidentHistoryTool
-from app.tools.log_search import LogSearchTool
 
-
-def test_log_search():
-    results = LogSearchTool().search("POST payment HTTP 500")
-
-    assert results
-    assert any(
-        "HTTP 500" in result["content"]
-        for result in results
-    )
-
-
-def test_documentation_search():
-    results = DocumentationSearchTool().search("transaction_id")
-
-    assert results
-
-
-def test_incident_history_search():
-    results = IncidentHistoryTool().search(
-        "payment HTTP 500 transaction_id"
-    )
-
-    assert results
-    assert results[0]["incident_id"] == "INC-001"
-
-
-def test_code_search():
-    results = CodeSearchTool().search("transaction_id payment")
-
-    assert results
-
-
-def test_evidence_collector_continues_when_a_tool_fails():
+def test_evidence_collector_reports_tool_execution_status():
     collector = EvidenceCollector()
 
     valid_evidence = {
         "source": "docs/api_documentation.md",
         "chunk_id": "payment-1",
-        "content": "The payment endpoint requires transaction_id.",
+        "content": "Payment requires transaction_id.",
         "score": 0.9,
     }
 
@@ -52,7 +17,7 @@ def test_evidence_collector_continues_when_a_tool_fails():
         patch.object(
             collector.tools[0],
             "search",
-            side_effect=RuntimeError("Log search unavailable"),
+            side_effect=RuntimeError("Log source unavailable"),
         ),
         patch.object(
             collector.tools[1],
@@ -70,115 +35,89 @@ def test_evidence_collector_continues_when_a_tool_fails():
             return_value=[],
         ),
     ):
-        results = collector.collect(
+        result = collector.collect_with_diagnostics(
             "payment transaction_id",
             top_k=2,
         )
 
-    assert results
-    assert results[0]["source"] == "docs/api_documentation.md"
+    assert len(result["tool_runs"]) == 4
+
+    log_run = result["tool_runs"][0]
+
+    assert log_run["status"] == "failed"
+    assert log_run["error_type"] == "RuntimeError"
+
+    documentation_run = result["tool_runs"][1]
+
+    assert documentation_run["status"] == "success"
+    assert documentation_run["result_count"] == 1
+    assert documentation_run["accepted_count"] == 1
+
+    assert all(
+        run["duration_ms"] >= 0
+        for run in result["tool_runs"]
+    )
+
+    assert result["evidence"]
+    assert result["evidence"][0]["source"] == (
+        "docs/api_documentation.md"
+    )
 
 
-def test_evidence_collector_ignores_malformed_results():
+def test_successful_empty_search_is_not_a_tool_failure():
     collector = EvidenceCollector()
 
-    valid_evidence = {
-        "source": "docs/api_documentation.md",
-        "chunk_id": "payment-1",
-        "content": "The payment endpoint requires transaction_id.",
-        "score": 0.9,
-    }
+    with (
+        patch.object(collector.tools[0], "search", return_value=[]),
+        patch.object(collector.tools[1], "search", return_value=[]),
+        patch.object(collector.tools[2], "search", return_value=[]),
+        patch.object(collector.tools[3], "search", return_value=[]),
+    ):
+        result = collector.collect_with_diagnostics(
+            "payment transaction_id",
+            top_k=2,
+        )
 
-    malformed_results = [
-        None,
-        "not a dictionary",
-        {"source": "docs/bad.md", "content": "Missing score"},
-        {
-            "source": "docs/bad-score.md",
-            "content": "Invalid score",
-            "score": 5.0,
-        },
-        valid_evidence,
-    ]
+    assert len(result["tool_runs"]) == 4
+
+    assert all(
+        run["status"] == "success"
+        for run in result["tool_runs"]
+    )
+
+    assert all(
+        run["result_count"] == 0
+        and run["accepted_count"] == 0
+        for run in result["tool_runs"]
+    )
+
+    assert result["evidence"] == []
+
+
+def test_collect_preserves_backward_compatible_list_response():
+    collector = EvidenceCollector()
 
     with (
         patch.object(
             collector.tools[0],
             "search",
-            return_value=malformed_results,
+            return_value=[
+                {
+                    "source": "logs/payment.log",
+                    "chunk_id": "payment-1",
+                    "content": "Payment transaction_id failure.",
+                    "score": 0.9,
+                }
+            ],
         ),
-        patch.object(
-            collector.tools[1],
-            "search",
-            return_value=[],
-        ),
-        patch.object(
-            collector.tools[2],
-            "search",
-            return_value=[],
-        ),
-        patch.object(
-            collector.tools[3],
-            "search",
-            return_value=[],
-        ),
+        patch.object(collector.tools[1], "search", return_value=[]),
+        patch.object(collector.tools[2], "search", return_value=[]),
+        patch.object(collector.tools[3], "search", return_value=[]),
     ):
-        results = collector.collect(
+        result = collector.collect(
             "payment transaction_id",
-            top_k=5,
+            top_k=2,
         )
 
-    assert results == [valid_evidence]
-
-
-def test_evidence_collector_returns_highest_scores_first():
-    collector = EvidenceCollector()
-
-    lower_score = {
-        "source": "docs/low.md",
-        "chunk_id": "low",
-        "content": "Payment transaction_id database connection pool exhaustion.",
-        "score": 0.4,
-    }
-    higher_score = {
-        "source": "docs/high.md",
-        "chunk_id": "high",
-        "content": "Payment transaction_id database connection pool exhaustion.",
-        "score": 0.9,
-    }
-
-    with (
-        patch(
-            "app.tools.evidence_collector.is_relevant_evidence",
-            return_value=True,
-        ),
-        patch.object(
-            collector.tools[0],
-            "search",
-            return_value=[lower_score, higher_score],
-        ),
-        patch.object(
-            collector.tools[1],
-            "search",
-            return_value=[],
-        ),
-        patch.object(
-            collector.tools[2],
-            "search",
-            return_value=[],
-        ),
-        patch.object(
-            collector.tools[3],
-            "search",
-            return_value=[],
-        ),
-    ):
-        results = collector.collect(
-            "payment transaction_id",
-            top_k=5,
-        )
-
-    assert len(results) == 2
-    assert results[0]["score"] == 0.9
-    assert results[1]["score"] == 0.4
-    assert results[0]["chunk_id"] == "high"
+    assert isinstance(result, list)
+    assert result

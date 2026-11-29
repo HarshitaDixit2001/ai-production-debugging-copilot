@@ -14,8 +14,21 @@ STOP_WORDS = {
 
 
 def extract_query_terms(query: str) -> set[str]:
-    """Extract meaningful terms from an incident description."""
-    terms = re.findall(r"[a-z0-9]+(?:_[a-z0-9]+)*", query.lower())
+    """Extract meaningful terms from an incident description.
+
+    Normalize common symptom phrases so equivalent wording can match
+    historical evidence.
+    """
+    normalized_query = re.sub(
+        r"\btiming\s+out\b",
+        "timeout",
+        query.lower(),
+    )
+
+    terms = re.findall(
+        r"[a-z0-9]+(?:_[a-z0-9]+)*",
+        normalized_query,
+    )
 
     return {
         term

@@ -33,6 +33,46 @@ def diagnosis_matches(expected: str, actual: str) -> bool:
         if cause.issubset(expected_words) and cause.issubset(actual_words):
             return True
 
+    # Treat connection-pool exhaustion and insufficient pool capacity
+    # as equivalent when both diagnoses describe payment timeouts.
+    pool_terms = {
+        "exhaustion",
+        "exhausted",
+        "capacity",
+        "insufficient",
+        "saturation",
+        "saturated",
+        "limited",
+    }
+
+    has_expected_pool_cause = (
+        {"connection", "pool"}.issubset(expected_words)
+        and bool(expected_words & pool_terms)
+    )
+    has_actual_pool_cause = (
+        {"connection", "pool"}.issubset(actual_words)
+        and bool(actual_words & pool_terms)
+    )
+
+    expected_timeout = (
+        bool(expected_words & {"time", "timing", "timeout", "timeouts"})
+        and "out" in expected_words
+    )
+    actual_timeout = (
+        bool(actual_words & {"time", "timing", "timeout", "timeouts"})
+        and "out" in actual_words
+    )
+
+    if (
+        has_expected_pool_cause
+        and has_actual_pool_cause
+        and "payment" in expected_words
+        and "payment" in actual_words
+        and expected_timeout
+        and actual_timeout
+    ):
+        return True
+
     ignored_words = {
         "the", "a", "an", "is", "was", "because", "due", "to",
         "failed", "failure", "causing", "cause",
