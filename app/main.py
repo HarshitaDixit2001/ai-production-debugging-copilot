@@ -111,7 +111,10 @@ async def global_exception_handler(
 @app.get("/ready")
 def readiness_check():
     try:
-        client = Client()
+        client = Client(
+            host=settings.ollama_host,
+            timeout=settings.ollama_timeout_seconds,
+        )
         client.show(settings.ollama_model)
 
         return {
@@ -186,25 +189,3 @@ def evaluation_summary():
         for key in metric_fields
         if key in report
     }
-
-def readiness_check():
-    from fastapi.responses import JSONResponse
-
-    from app.core.config import settings
-
-    try:
-        client = Client()
-        client.show(settings.ollama_model)
-
-        return {
-            "status": "ready",
-            "model": settings.ollama_model,
-        }
-    except Exception:
-        return JSONResponse(
-            status_code=503,
-            content={
-                "status": "not_ready",
-                "reason": "Configured Ollama model is unavailable",
-            },
-        )

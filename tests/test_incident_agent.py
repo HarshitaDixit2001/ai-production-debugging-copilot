@@ -1,3 +1,4 @@
+from unittest import result
 from unittest.mock import patch
 
 from app.agents.incident_agent import IncidentAgent
@@ -54,10 +55,20 @@ def test_agent_returns_valid_analysis():
 
     assert result["diagnosis"] == mock_analysis["diagnosis"]
     assert result["confidence"] == 0.9
-    assert result["evidence"] == retrieved_evidence
-    assert isinstance(result["possible_causes"], list)
-    assert isinstance(result["recommended_actions"], list)
-    assert isinstance(result["verification_steps"], list)
+    assert len(result["evidence"]) == len(retrieved_evidence)
+
+    for actual, expected in zip(
+        result["evidence"],
+        retrieved_evidence,
+    ):
+        assert actual["source"] == expected["source"]
+        assert actual["chunk_id"] == expected["chunk_id"]
+        assert actual["content"] == expected["content"]
+        assert actual["score"] == expected["score"]
+        assert actual["tool"] == "knowledge_base"
+        assert isinstance(result["possible_causes"], list)
+        assert isinstance(result["recommended_actions"], list)
+        assert isinstance(result["verification_steps"], list)
 
 def test_unsupported_llm_citation_triggers_safe_abstention():
     retrieved_evidence = [

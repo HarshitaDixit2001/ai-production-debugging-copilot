@@ -1,4 +1,3 @@
-
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -15,10 +14,17 @@ class IncidentRequest(BaseModel):
 
 class ToolRunDiagnostic(BaseModel):
     tool: str
-    status: Literal["success", "failed"]
+    status: Literal["success", "failed", "timed_out"]
     duration_ms: float = Field(ge=0.0)
     result_count: int = Field(ge=0)
     accepted_count: int = Field(ge=0)
+    error_type: str | None = None
+
+
+class InvestigationStage(BaseModel):
+    stage: str
+    status: Literal["success", "failed", "timed_out"]
+    duration_ms: float = Field(ge=0.0)
     error_type: str | None = None
 
 
@@ -33,3 +39,5 @@ class IncidentResponse(BaseModel):
     tool_diagnostics: list[ToolRunDiagnostic] = Field(
         default_factory=list
     )
+    investigation_id: str | None = None
+    stages: list[InvestigationStage] = Field(default_factory=list)

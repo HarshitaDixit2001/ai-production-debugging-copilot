@@ -371,3 +371,22 @@ The goal is to demonstrate how an AI system can assist engineers with production
 
 **Project:** AI Production Debugging Copilot
 **Focus:** AI-assisted incident investigation, RAG, agent-based workflows, evaluation, reliability, and observability
+
+## Configuration
+
+Copy `.env.example` to `.env` for local development and adjust the values as needed.
+The application supports `OLLAMA_HOST`, `OLLAMA_MODEL`, `OLLAMA_TIMEOUT_SECONDS`,
+`EMBEDDING_MODEL`, and `RETRIEVAL_TOP_K`. Do not commit `.env` or real credentials.
+
+## Docker and Ollama
+
+The Docker Compose configuration connects the application container to Ollama running
+on the host through `host.docker.internal:11434`. Ensure Ollama is running on the host
+and that the configured model (default: `qwen3:8b`) is already available. On systems
+where the host Ollama service only listens on loopback, configure Ollama and the host
+firewall deliberately before exposing it to containers. The application container does
+not install or manage Ollama itself.
+
+Sample `.log` files are intentionally included in the Docker build context because they
+are inputs to the log-search and knowledge-ingestion workflows. Avoid placing real
+production logs or secrets in the sample data directories.

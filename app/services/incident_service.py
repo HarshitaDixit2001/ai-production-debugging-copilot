@@ -1,4 +1,3 @@
-
 import logging
 import time
 
@@ -29,6 +28,7 @@ def normalize_evidence(evidence: list) -> list[dict]:
                     "score": _normalize_score(item.get("score", 0.0)),
                 }
             )
+
         elif isinstance(item, str) and item.strip():
             normalized.append(
                 {
@@ -64,11 +64,13 @@ def analyze_incident(request: IncidentRequest) -> IncidentResponse:
 
     logger.info(
         "Incident analysis completed | duration_ms=%.2f "
-        "| confidence=%s | evidence_count=%d | tool_count=%d",
+        "| confidence=%s | evidence_count=%d | tool_count=%d "
+        "| stage_count=%d",
         duration_ms,
         analysis.get("confidence"),
         len(analysis.get("evidence", [])),
         len(analysis.get("tool_diagnostics", [])),
+        len(analysis.get("stages", [])),
     )
 
     return IncidentResponse(
@@ -80,4 +82,6 @@ def analyze_incident(request: IncidentRequest) -> IncidentResponse:
         recommended_actions=analysis["recommended_actions"],
         verification_steps=analysis["verification_steps"],
         tool_diagnostics=analysis.get("tool_diagnostics", []),
+        investigation_id=analysis.get("investigation_id"),
+        stages=analysis.get("stages", []),
     )

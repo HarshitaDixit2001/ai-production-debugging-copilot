@@ -2,15 +2,8 @@
 import json
 from pathlib import Path
 
-from app.tools.base import BaseIncidentTool
+from app.tools.base import BaseIncidentTool, check_deadline
 from app.tools.search_utils import extract_query_terms
-
-STOP_WORDS = {
-    "a", "an", "the", "is", "are", "was", "were",
-    "to", "for", "of", "in", "on", "and", "because",
-    "with", "it", "this", "that", "how", "do", "i",
-    "post", "get", "put", "delete", "returns", "returning",
-}
 
 
 class IncidentHistoryTool(BaseIncidentTool):
@@ -26,21 +19,38 @@ class IncidentHistoryTool(BaseIncidentTool):
             else project_root / configured_path
         )
 
-    def search(self, query: str, top_k: int = 5) -> list[dict]:
-        if top_k <= 0 or not self.history_file.exists():
+    def search(
+        self,
+        query: str,
+        top_k: int = 5,
+        deadline: float | None = None,
+    ) -> list[dict]:
+        if top_k <= 0:
             return []
 
-        try:
-            incidents = json.loads(
-                self.history_file.read_text(encoding="utf-8")
+        if not self.history_file.exists():
+            raise FileNotFoundError(
+                f"Incident history source is missing: {self.history_file}"
             )
-        except (OSError, UnicodeError, json.JSONDecodeError):
-            return []
+        if not self.history_file.is_file():
+            raise IsADirectoryError(
+                f"Incident history source is not a file: {self.history_file}"
+            )
+
+        check_deadline(deadline)
+
+        incidents = json.loads(
+            self.history_file.read_text(encoding="utf-8")
+        )
+
+        check_deadline(deadline)
+
+        if not isinstance(incidents, list) or any(
+            not isinstance(incident, dict) for incident in incidents
+        ):
+            raise ValueError("Incident history must contain a JSON list of objects.")
 
         query_terms = extract_query_terms(query)
-
-        if not query_terms:
-            return []
 
         if not query_terms:
             return []
@@ -48,6 +58,8 @@ class IncidentHistoryTool(BaseIncidentTool):
         results = []
 
         for incident in incidents:
+            check_deadline(deadline, results)
+
             searchable = " ".join(
                 [
                     incident.get("title", ""),

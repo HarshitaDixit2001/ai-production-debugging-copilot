@@ -1,4 +1,7 @@
+import time
+from uuid import uuid4
 
+from app.core.config import settings
 from app.knowledge.indexer import KnowledgeBase
 from app.retrieval.context_builder import ContextBuilder
 from app.services.llm_service import LLMService
@@ -19,11 +22,32 @@ class IncidentAgent:
 
         self.knowledge_base.build()
 
+    @staticmethod
+    def _stage(
+        name: str,
+        status: str,
+        start_time: float,
+        error_type: str | None = None,
+    ) -> dict:
+        return {
+            "stage": name,
+            "status": status,
+            "duration_ms": round(
+                (time.perf_counter() - start_time) * 1000,
+                2,
+            ),
+            "error_type": error_type,
+        }
+
     def _insufficient_evidence(
         self,
         tool_diagnostics: list[dict] | None = None,
+        investigation_id: str | None = None,
+        stages: list[dict] | None = None,
     ) -> dict:
         return {
+            "investigation_id": investigation_id or str(uuid4()),
+            "stages": stages or [],
             "diagnosis": (
                 "Insufficient evidence to determine the root cause."
             ),
@@ -41,76 +65,146 @@ class IncidentAgent:
         }
 
     def analyze(self, incident: str) -> dict:
-        # Retrieve relevant knowledge-base evidence.
-        rag_results = self.knowledge_base.search(
-            incident,
-            top_k=5,
+        investigation_id = str(uuid4())
+        deadline = (
+            time.monotonic() + settings.investigation_timeout_seconds
         )
+        stages = []
+        evidence = []
 
-        evidence = [
-            {
-                "source": item["source"],
-                "chunk_id": item.get("chunk_id", "rag"),
-                "content": item["content"],
-                "score": item.get("score", 0.0),
-            }
-            for item in rag_results
-            if isinstance(item, dict)
-            and isinstance(item.get("content"), (str, dict))
-            and bool(item.get("content"))
-        ]
+        # Stage 1: Retrieve knowledge-base evidence.
+        started = time.perf_counter()
 
-        evidence = [
-            item
-            for item in evidence
-            if is_relevant_evidence(
+        try:
+            rag_results = self.knowledge_base.search(
                 incident,
-                item,
-                minimum_score=0.35,
+                top_k=settings.retrieval_top_k,
             )
-        ]
 
-        # Collect additional evidence from diagnostic tools.
-        tool_results = self.evidence_collector.collect(
-            incident,
-            top_k=5,
-        )
+            if not isinstance(rag_results, list):
+                raise TypeError("Knowledge retrieval must return a list.")
 
-        tool_diagnostics = getattr(
-            self.evidence_collector,
-            "last_tool_runs",
-            [],
-        )
-
-        for result in tool_results:
-            if not isinstance(result, dict):
-                continue
-
-            content = result.get("content", "")
-            score = result.get("score", 0.0)
-
-            if (
-                not isinstance(content, (str, dict))
-                or not content
-                or isinstance(score, bool)
-                or not isinstance(score, (int, float))
-                or not 0.0 < score <= 1.0
-            ):
-                continue
-
-            evidence.append(
+            rag_evidence = [
                 {
-                    "source": result.get("source", "tool"),
-                    "chunk_id": result.get(
-                        "chunk_id",
-                        result.get(
-                            "line",
-                            result.get("incident_id", "tool"),
-                        ),
-                    ),
-                    "content": content,
-                    "score": score,
+                    "source": item["source"],
+                    "tool": "knowledge_base",
+                    "chunk_id": item.get("chunk_id", "rag"),
+                    "content": item["content"],
+                    "score": item.get("score", 0.0),
                 }
+                for item in rag_results
+                if isinstance(item, dict)
+                and isinstance(item.get("content"), (str, dict))
+                and bool(item.get("content"))
+                and isinstance(item.get("source"), str)
+            ]
+
+            evidence.extend(
+                item
+                for item in rag_evidence
+                if is_relevant_evidence(
+                    incident,
+                    item,
+                    minimum_score=0.35,
+                )
+            )
+
+            stages.append(
+                self._stage(
+                    "knowledge_retrieval",
+                    "success",
+                    started,
+                )
+            )
+
+        except Exception as exc:
+            stages.append(
+                self._stage(
+                    "knowledge_retrieval",
+                    "failed",
+                    started,
+                    type(exc).__name__,
+                )
+            )
+
+        # Stage 2: Collect evidence from independent diagnostic tools.
+        started = time.perf_counter()
+        tool_diagnostics = []
+
+        try:
+            tool_results = self.evidence_collector.collect(
+                incident,
+                top_k=settings.retrieval_top_k,
+                deadline=deadline,
+            )
+
+            tool_diagnostics = getattr(
+                self.evidence_collector,
+                "last_tool_runs",
+                [],
+            )
+
+            if not isinstance(tool_results, list):
+                raise TypeError("Evidence collection must return a list.")
+
+            for result in tool_results:
+                if not isinstance(result, dict):
+                    continue
+
+                content = result.get("content", "")
+                score = result.get("score", 0.0)
+
+                if (
+                    not isinstance(content, (str, dict))
+                    or not content
+                    or isinstance(score, bool)
+                    or not isinstance(score, (int, float))
+                    or not 0.0 < score <= 1.0
+                ):
+                    continue
+
+                evidence.append(
+                    {
+                        "source": result.get("source", "tool"),
+                        "tool": result.get("tool", "diagnostic_tool"),
+                        "chunk_id": result.get(
+                            "chunk_id",
+                            result.get(
+                                "line",
+                                result.get("incident_id", "tool"),
+                            ),
+                        ),
+                        "content": content,
+                        "score": score,
+                    }
+                )
+
+            collection_status = (
+                "timed_out"
+                if any(
+                    run.get("status") == "timed_out"
+                    for run in tool_diagnostics
+                    if isinstance(run, dict)
+                )
+                else "success"
+            )
+
+            stages.append(
+                self._stage(
+                    "tool_collection",
+                    collection_status,
+                    started,
+                )
+            )
+
+        except Exception as exc:
+            stages.append(
+                self._stage(
+                    "tool_collection",
+                    "failed",
+                    started,
+                    type(exc).__name__,
+                )
             )
 
         # Reject invalid evidence records and scores.
@@ -136,6 +230,8 @@ class IncidentAgent:
             if not matching_endpoint_evidence:
                 return self._insufficient_evidence(
                     tool_diagnostics=tool_diagnostics,
+                    investigation_id=investigation_id,
+                    stages=stages,
                 )
 
             evidence = [
@@ -145,19 +241,78 @@ class IncidentAgent:
                 in (None, query_endpoint)
             ]
 
-        # Abstain when no relevant evidence is available.
         if not evidence:
             return self._insufficient_evidence(
                 tool_diagnostics=tool_diagnostics,
+                investigation_id=investigation_id,
+                stages=stages,
             )
 
-        # Build model context only from validated evidence.
-        context = self.context_builder.build(evidence)
+        # Stage 3: Build context from validated evidence.
+        started = time.perf_counter()
 
-        analysis = self.llm_service.analyze(
-            incident=incident,
-            context=context,
-        )
+        try:
+            context = self.context_builder.build(evidence)
+
+            if not isinstance(context, str) or not context.strip():
+                raise ValueError("Evidence context is empty.")
+
+            stages.append(
+                self._stage(
+                    "context_building",
+                    "success",
+                    started,
+                )
+            )
+
+        except Exception as exc:
+            stages.append(
+                self._stage(
+                    "context_building",
+                    "failed",
+                    started,
+                    type(exc).__name__,
+                )
+            )
+
+            return self._insufficient_evidence(
+                tool_diagnostics=tool_diagnostics,
+                investigation_id=investigation_id,
+                stages=stages,
+            )
+
+        # Stage 4: Generate structured analysis.
+        started = time.perf_counter()
+
+        try:
+            analysis = self.llm_service.analyze(
+                incident=incident,
+                context=context,
+            )
+
+            stages.append(
+                self._stage(
+                    "llm_analysis",
+                    "success",
+                    started,
+                )
+            )
+
+        except Exception as exc:
+            stages.append(
+                self._stage(
+                    "llm_analysis",
+                    "failed",
+                    started,
+                    type(exc).__name__,
+                )
+            )
+
+            return self._insufficient_evidence(
+                tool_diagnostics=tool_diagnostics,
+                investigation_id=investigation_id,
+                stages=stages,
+            )
 
         required_fields = {
             "diagnosis",
@@ -171,14 +326,17 @@ class IncidentAgent:
         if not isinstance(analysis, dict):
             return self._insufficient_evidence(
                 tool_diagnostics=tool_diagnostics,
+                investigation_id=investigation_id,
+                stages=stages,
             )
 
         if not required_fields.issubset(analysis):
             return self._insufficient_evidence(
                 tool_diagnostics=tool_diagnostics,
+                investigation_id=investigation_id,
+                stages=stages,
             )
 
-        # Validate the structure and types of the model response.
         valid_analysis = (
             isinstance(analysis.get("diagnosis"), str)
             and bool(analysis["diagnosis"].strip())
@@ -210,14 +368,17 @@ class IncidentAgent:
         if not valid_analysis:
             return self._insufficient_evidence(
                 tool_diagnostics=tool_diagnostics,
+                investigation_id=investigation_id,
+                stages=stages,
             )
 
-        # A model's abstention must remain an abstention.
         if analysis["diagnosis"].strip() == (
             "Insufficient evidence to determine the root cause."
         ):
             return self._insufficient_evidence(
                 tool_diagnostics=tool_diagnostics,
+                investigation_id=investigation_id,
+                stages=stages,
             )
 
         # Validate every model-provided citation against retrieved evidence.
@@ -254,10 +415,16 @@ class IncidentAgent:
         ):
             return self._insufficient_evidence(
                 tool_diagnostics=tool_diagnostics,
+                investigation_id=investigation_id,
+                stages=stages,
             )
 
-        # Return validated retrieved evidence, not model-invented records.
-        analysis["evidence"] = evidence
-        analysis["tool_diagnostics"] = tool_diagnostics
+        # Build a separate response without mutating the LLM result.
+        result = dict(analysis)
 
-        return analysis
+        result["evidence"] = evidence
+        result["tool_diagnostics"] = tool_diagnostics
+        result["investigation_id"] = investigation_id
+        result["stages"] = stages
+
+        return result
