@@ -11,34 +11,73 @@ class Retriever:
         self.store = VectorStore()
 
     def index(self, chunks):
-        # Rebuilding the knowledge base replaces the old index instead of
-        # silently appending duplicate documents on repeated builds.
+        # Rebuilding replaces the previous index.
         self.store = VectorStore()
-        if not chunks:
+
+        valid_chunks = [
+            chunk
+            for chunk in chunks
+            if isinstance(chunk, dict)
+            and isinstance(chunk.get("content"), str)
+            and chunk["content"].strip()
+        ]
+
+        if not valid_chunks:
             return
 
-        texts = [chunk["content"] for chunk in chunks]
+        texts = [chunk["content"] for chunk in valid_chunks]
+
         embeddings = self.model.encode(
             texts,
             normalize_embeddings=True,
         )
-        self.store.add(embeddings, chunks)
 
-    def search(self, query: str, top_k: int = 5):
-        if top_k <= 0 or not self.store.documents:
+        self.store.add(embeddings, valid_chunks)
+
+    def search(
+        self,
+        query: str,
+        top_k: int = 5,
+        min_similarity: float | None = None,
+    ):
+        if not isinstance(query, str) or not query.strip() or top_k <= 0:
             return []
+
+        if not self.store.documents:
+            return []
+
+        threshold = (
+            settings.retrieval_min_similarity
+            if min_similarity is None
+            else min_similarity
+        )
+
+        if not -1.0 <= threshold <= 1.0:
+            raise ValueError("min_similarity must be between -1 and 1")
 
         query_embedding = self.model.encode(
             query,
             normalize_embeddings=True,
         )
-        results = self.store.search(query_embedding, top_k)
 
-        for result in results:
+        raw_results = self.store.search(query_embedding, top_k=len(self.store.documents))
+
+        results = []
+
+        for result in raw_results:
+            if result["score"] < threshold:
+                continue
+
             document = result["document"]
-            result["source"] = document["source"]
-            result["chunk_id"] = document["chunk_id"]
-            result["content"] = document["content"]
-            del result["document"]
+
+            results.append(
+                {
+                    **document,
+                    "score": result["score"],
+                }
+            )
+
+            if len(results) >= top_k:
+                break
 
         return results

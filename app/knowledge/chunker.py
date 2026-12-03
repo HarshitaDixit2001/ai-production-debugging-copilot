@@ -1,5 +1,13 @@
+import hashlib
+
+
 class DocumentChunker:
     def __init__(self, chunk_size: int = 500, overlap: int = 50):
+        if chunk_size <= 0:
+            raise ValueError("chunk_size must be greater than zero")
+        if overlap < 0 or overlap >= chunk_size:
+            raise ValueError("overlap must be non-negative and smaller than chunk_size")
+
         self.chunk_size = chunk_size
         self.overlap = overlap
 
@@ -7,24 +15,40 @@ class DocumentChunker:
         content = document["content"]
         source = document["source"]
 
-        chunks = []
+        if not isinstance(content, str) or not content.strip():
+            return []
 
+        document_id = document.get("document_id") or hashlib.sha256(
+            source.encode("utf-8")
+        ).hexdigest()
+
+        chunks = []
         start = 0
-        chunk_id = 0
+        chunk_index = 0
+        step = self.chunk_size - self.overlap
 
         while start < len(content):
-            end = start + self.chunk_size
+            end = min(start + self.chunk_size, len(content))
+            chunk_content = content[start:end]
 
-            chunks.append(
-                {
-                    "chunk_id": chunk_id,
-                    "source": source,
-                    "content": content[start:end],
-                }
-            )
+            if chunk_content.strip():
+                chunks.append(
+                    {
+                        **document,
+                        "document_id": document_id,
+                        "chunk_id": chunk_index,
+                        "chunk_index": chunk_index,
+                        "start_offset": start,
+                        "end_offset": end,
+                        "content_hash": hashlib.sha256(
+                            chunk_content.encode("utf-8")
+                        ).hexdigest(),
+                        "content": chunk_content,
+                    }
+                )
 
-            chunk_id += 1
-            start += self.chunk_size - self.overlap
+            chunk_index += 1
+            start += step
 
         return chunks
 

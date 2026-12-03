@@ -13,6 +13,7 @@ class Settings(BaseSettings):
 
     embedding_model: str = "all-MiniLM-L6-v2"
     retrieval_top_k: int = Field(default=5, ge=1, le=50)
+    retrieval_min_similarity: float = Field(default=0.20, ge=-1.0, le=1.0)
     investigation_timeout_seconds: float = Field(default=30.0, gt=0)
 
     model_config = SettingsConfigDict(
