@@ -1,4 +1,4 @@
-﻿# AI Production Debugging Copilot
+# AI Production Debugging Copilot
 
 **An evidence-driven AI incident investigation copilot that helps engineers diagnose production failures, retrieve supporting evidence, and identify corrective actions.**
 
@@ -31,6 +31,7 @@ The copilot investigates the available context and returns a structured analysis
 - **RAG-based evidence retrieval** â€” retrieve relevant context from engineering knowledge sources.
 - **Tool-based investigation** â€” search application logs, technical documentation, historical incidents, and code context.
 - **Evidence aggregation** â€” combine relevant findings before generating a diagnosis.
+- **Cross-tool evidence prioritization** - prioritize high-scoring evidence while distributing context across investigation sources.
 - **Local LLM inference** â€” generate incident analysis using Ollama without requiring a paid LLM API key.
 - **Structured diagnosis** â€” return possible causes, recommended actions, and verification steps.
 - **Evidence validation** â€” validate model-provided citations against retrieved evidence.
@@ -286,13 +287,14 @@ Run the complete test suite:
 python -m pytest -q
 ```
 
-**Latest recorded result: 48 passed.**
+**Latest verified result: 80 passed, 1 non-blocking deprecation warning.**
 
 The suite covers:
 
 - Core incident-agent behavior
 - API request and response validation
 - Evidence retrieval and relevance filtering
+- Evidence prioritization and source diversity
 - Investigation-tool execution and diagnostics
 - Tool failure handling and limits
 - Request ID behavior
